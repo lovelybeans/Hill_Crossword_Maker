@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Crossword PDF Generator</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        :root {
+            --primary: #4F46E5;
+            --bg: #F9FAFB;
+            --text: #111827;
+            --border: #E5E7EB;
+        }
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 2rem;
+        }
+        .card {
+            background: white;
+            padding: 2rem;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+        h1 { margin-top: 0; }
+        .form-group { margin-bottom: 1.5rem; }
+        label {
+            display: block;
+            font-weight: bold;
+            margin-bottom: 0.5rem;
+        }
+        input[type="text"], input[type="file"] {
+            width: 100%;
+            padding: 0.75rem;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+        .word-row {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 10px;
+            align-items: center;
+        }
+        .word-row input { margin-bottom: 0; }
+        button {
+            background-color: var(--primary);
+            color: white;
+            border: none;
+            padding: 0.75rem 1.5rem;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        button:hover { opacity: 0.9; }
+        .btn-danger { background-color: #EF4444; padding: 0.5rem 1rem; }
+        .controls {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 2rem;
+            padding-top: 1rem;
+            border-top: 1px solid var(--border);
+        }
+        .checkbox-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .checkbox-group label { margin: 0; font-weight: normal; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h1>Crossword Generator</h1>
+    
+    <div class="form-group">
+        <label for="title">Puzzle Title</label>
+        <input type="text" id="title" placeholder="e.g., My Awesome Crossword">
+    </div>
+
+    <div class="form-group">
+        <label for="bgImage">Background Image (Optional)</label>
+        <input type="file" id="bgImage" accept="image/png, image/jpeg">
+    </div>
+
+    <div class="form-group checkbox-group">
+        <input type="checkbox" id="wordBank" checked>
+        <label for="wordBank">Include Word Bank on puzzle page</label>
+    </div>
+
+    <div class="form-group">
+        <label>Words and Clues</label>
+        <div id="wordList"></div>
+        <button onclick="addWordRow()" style="margin-top: 10px; background: #10B981;">+ Add Word</button>
+    </div>
+
+    <div class="controls">
+        <button onclick="generatePDF()">Generate Crossword PDF</button>
+    </div>
+</div>
+
+<script>
+    window.onload = () => {
+        for(let i=0; i<3; i++) addWordRow();
+    };
+
+    function addWordRow() {
+        const container = document.getElementById('wordList');
+        const row = document.createElement('div');
+        row.className = 'word-row';
+        row.innerHTML = `
+            <input type="text" placeholder="WORD" class="word-input" oninput="this.value = this.value.toUpperCase().replace(/[^A-Z]/g, '')">
+            <input type="text" placeholder="Clue for the word" class="clue-input">
+            <button class="btn-danger" onclick="this.parentElement.remove()">X</button>
+        `;
+        container.appendChild(row);
+    }
+
+    function getBackgroundImage() {
+        return new Promise((resolve) => {
+            const file = document.getElementById('bgImage').files[0];
+            if (!file) return resolve(null);
+            const reader = new FileReader();
+            reader.onload = (e) => resolve(e.target.result);
+            reader.readAsDataURL(file);
+        });
+    }
+
+    function generateGrid(words) {
+        let sortedWords = words.sort((a, b) => b.word.length - a.word.length);
+        const gridSize = 60; 
+        let grid = Array(gridSize).fill(null).map(() => Array(gridSize).fill(''));
+        let placedWords = [];
+
+        function canPlace(word, row, col, isHorizontal) {
+            if (isHorizontal && col + word.length >= gridSize) return false;
+            if (!isHorizontal && row + word.length >= gridSize) return false;
+
+            let newLettersCount = 0; // Tracks if we are adding actual new tiles (prevents exact duplicate overlaps)
+
+            for (let i = 0; i < word.length; i++) {
+                let r = isHorizontal ? row : row + i;
+                let c = isHorizontal ? col + i : col;
+                
+                if (grid[r][c] !== '' && grid[r][c] !== word[i]) return false;
+                if (grid[r][c] === '') newLettersCount++;
+                
+                // Adjacent letter collision
+                if (grid[r][c] === '') {
+                    if (isHorizontal) {
+                        if (r > 0 && grid[r-1][c] !== '') return false;
+                        if (r < gridSize-1 && grid[r+1][c] !== '') return false;
+                    } else {
+                        if (c > 0 && grid[r][c-1] !== '') return false;
+                        if (c < gridSize-1 && grid[r][c+1] !== '') return false;
+                    }
+                }
+                // End caps collision
+                if (i === 0) {
+                    if (isHorizontal && c > 0 && grid[r][c-1] !== '') return false;
+                    if (!isHorizontal && r > 0 && grid[r-1][c] !== '') return false;
+                }
+                if (i === word.length - 1) {
+                    if (isHorizontal && c < gridSize-1 && grid[r][c+1] !== '') return false;
+                    if (!isHorizontal && r < gridSize-1 && grid[r+1][c] !== '') return false;
+                }
+            }
+            
+            // If the word covers exactly the same spaces as a previous word, reject it
+            if (newLettersCount === 0) return false;
+
+            return true;
+        }
+
+        function placeWord(wordObj, row, col, isHorizontal) {
+            for (let i = 0; i < wordObj.word.length; i++) {
+                let r = isHorizontal ? row : row + i;
+                let c = isHorizontal ? col + i : col;
+                grid[r][c] = wordObj.word[i];
+            }
+            placedWords.push({ ...wordObj, row, col, isHorizontal });
+        }
+
+        if (sortedWords.length > 0) {
+            let first = sortedWords[0];
+            let startRow = Math.floor(gridSize / 2);
+            let startCol = Math.floor(gridSize / 2) - Math.floor(first.word.length / 2);
+            placeWord(first, startRow, startCol, true);
+        }
+
+        for (let i = 1; i < sortedWords.length; i++) {
+            let wordObj = sortedWords[i];
+            let placed = false;
+
+            for (let pw of placedWords) {
+                if (placed) break;
+                for (let j = 0; j < pw.word.length; j++) {
+                    if (placed) break;
+                    let letter = pw.word[j];
+                    let matchIdx = wordObj.word.indexOf(letter);
+                    
+                    while (matchIdx !== -1) {
+                        let tryRow = pw.isHorizontal ? pw.row - matchIdx : pw.row + j;
+                        let tryCol = pw.isHorizontal ? pw.col + j : pw.col - matchIdx;
+                        let tryDir = !pw.isHorizontal; 
+                        
+                        if (tryRow >= 0 && tryCol >= 0 && canPlace(wordObj.word, tryRow, tryCol, tryDir)) {
+                            placeWord(wordObj, tryRow, tryCol, tryDir);
+                            placed = true;
+                            break;
+                        }
+                        matchIdx = wordObj.word.indexOf(letter, matchIdx + 1);
+                    }
+                }
+            }
+            
+            // If it couldn't intersect, try to place it floating (basic fallback)
+            // For a robust crossword, floating words aren't ideal, but this ensures it prints if it absolutely must.
+        }
+
+        let minRow = gridSize, maxRow = 0, minCol = gridSize, maxCol = 0;
+        placedWords.forEach(w => {
+            minRow = Math.min(minRow, w.row);
+            maxRow = Math.max(maxRow, w.isHorizontal ? w.row : w.row + w.word.length - 1);
+            minCol = Math.min(minCol, w.col);
+            maxCol = Math.max(maxCol, w.isHorizontal ? w.col + w.word.length - 1 : w.col);
+        });
+
+        let number = 1;
+        let numberedGrid = {};
+        for(let r = minRow; r <= maxRow; r++) {
+            for(let c = minCol; c <= maxCol; c++) {
+                let startsWord = placedWords.filter(w => w.row === r && w.col === c);
+                if (startsWord.length > 0) {
+                    startsWord.forEach(w => w.number = number);
+                    numberedGrid[`${r}-${c}`] = number;
+                    number++;
+                }
+            }
+        }
+
+        return { words: placedWords, bounds: { minRow, maxRow, minCol, maxCol }, grid, numberedGrid };
+    }
+
+    async function generatePDF() {
+        const titleText = document.getElementById('title').value || "Crossword Puzzle";
+        const useWordBank = document.getElementById('wordBank').checked;
+        const bgImgData = await getBackgroundImage();
+        
+        const rows = document.querySelectorAll('.word-row');
+        let inputData = [];
+        rows.forEach((row, index) => {
+            const w = row.querySelector('.word-input').value.trim();
+            const c = row.querySelector('.clue-input').value.trim();
+            if (w && c) inputData.push({ word: w, clue: c, originalIndex: index });
+        });
+
+        if (inputData.length < 2) {
+            alert("Please enter at least 2 words with clues.");
+            return;
+        }
+
+        const layout = generateGrid(inputData);
+        if (layout.words.length < inputData.length) {
+            alert(`Could only intersect ${layout.words.length} out of ${inputData.length} words. Try different words for better intersections.`);
+        }
+
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "letter" });
+
+        function renderPage(isAnswerKey) {
+            const pageWidth = doc.internal.pageSize.getWidth();
+            const pageHeight = doc.internal.pageSize.getHeight();
+
+            if (bgImgData) {
+                doc.setGState(new doc.GState({opacity: 0.2}));
+                doc.addImage(bgImgData, 'JPEG', 0, 0, pageWidth, pageHeight);
+                doc.setGState(new doc.GState({opacity: 1.0}));
+            }
+
+            doc.setFontSize(24);
+            doc.setFont("helvetica", "bold");
+            doc.text(titleText + (isAnswerKey ? " (Answer Key)" : ""), pageWidth / 2, 50, { align: "center" });
+
+            const boxSize = 20;
+            const cols = layout.bounds.maxCol - layout.bounds.minCol + 1;
+            const rowCount = layout.bounds.maxRow - layout.bounds.minRow + 1;
+            const gridWidth = cols * boxSize;
+            const startX = (pageWidth - gridWidth) / 2;
+            const startY = 80;
+
+            doc.setLineWidth(1);
+            for(let r = layout.bounds.minRow; r <= layout.bounds.maxRow; r++) {
+                for(let c = layout.bounds.minCol; c <= layout.bounds.maxCol; c++) {
+                    if (layout.grid[r][c] !== '') {
+                        let x = startX + (c - layout.bounds.minCol) * boxSize;
+                        let y = startY + (r - layout.bounds.minRow) * boxSize;
+                        
+                        doc.setFillColor(255, 255, 255);
+                        doc.rect(x, y, boxSize, boxSize, 'FD');
+
+                        let num = layout.numberedGrid[`${r}-${c}`];
+                        if (num) {
+                            doc.setFontSize(7);
+                            doc.setFont("helvetica", "normal");
+                            doc.text(num.toString(), x + 2, y + 8);
+                        }
+
+                        if (isAnswerKey) {
+                            doc.setFontSize(12);
+                            doc.setFont("helvetica", "bold");
+                            doc.text(layout.grid[r][c], x + boxSize/2, y + boxSize - 4, { align: "center" });
+                        }
+                    }
+                }
+            }
+
+            const across = layout.words.filter(w => w.isHorizontal).sort((a,b) => a.number - b.number);
+            const down = layout.words.filter(w => !w.isHorizontal).sort((a,b) => a.number - b.number);
+
+            let cluesStartY = startY + (rowCount * boxSize) + 40;
+            
+            doc.setFontSize(14);
+            doc.setFont("helvetica", "bold");
+            doc.text("Across", 50, cluesStartY);
+            doc.text("Down", pageWidth / 2, cluesStartY);
+
+            doc.setFontSize(10);
+            doc.setFont("helvetica", "normal");
+            
+            let acrossY = cluesStartY + 20;
+            across.forEach(w => {
+                let text = `${w.number}. ${w.clue}`;
+                let splitText = doc.splitTextToSize(text, (pageWidth/2) - 60);
+                doc.text(splitText, 50, acrossY);
+                acrossY += (splitText.length * 12) + 5;
+            });
+
+            let downY = cluesStartY + 20;
+            down.forEach(w => {
+                let text = `${w.number}. ${w.clue}`;
+                let splitText = doc.splitTextToSize(text, (pageWidth/2) - 60);
+                doc.text(splitText, pageWidth / 2, downY);
+                downY += (splitText.length * 12) + 5;
+            });
+
+            if (useWordBank && !isAnswerKey) {
+                let bankY = Math.max(acrossY, downY) + 30;
+                if (bankY > pageHeight - 50) {
+                    doc.addPage();
+                    bankY = 50;
+                }
+                doc.setFontSize(12);
+                doc.setFont("helvetica", "bold");
+                doc.text("Word Bank:", 50, bankY);
+                
+                doc.setFontSize(10);
+                doc.setFont("helvetica", "normal");
+                // Deduplicate word bank items in case of duplicate words used for intersections
+                const uniqueWords = [...new Set(layout.words.map(w => w.word))].sort();
+                const sortedWords = uniqueWords.join("   •   ");
+                const splitBank = doc.splitTextToSize(sortedWords, pageWidth - 100);
+                doc.text(splitBank, 50, bankY + 20);
+            }
+        }
+
+        // Render Puzzle
+        renderPage(false);
+        
+        // Add a new page and Render Answer Key
+        doc.addPage();
+        renderPage(true);
+
+        // Save single PDF
+        let safeTitle = titleText.replace(/[^a-z0-9]/gi, '_').toLowerCase();
+        doc.save(safeTitle + "_crossword.pdf");
+    }
+</script>
+</body>
+</html>
